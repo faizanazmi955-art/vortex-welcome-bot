@@ -17,6 +17,7 @@ from datetime import timedelta
 from html import escape
 from types import SimpleNamespace
 
+from aiohttp import web
 from aiogram import BaseMiddleware, Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ChatType, ParseMode
@@ -67,7 +68,7 @@ router = Router()
 GROUP = F.chat.type.in_({ChatType.GROUP, ChatType.SUPERGROUP})
 
 # ═════════════════════════ DATABASE ═════════════════════════
-db = sqlite3.connect("welcome_vortex.db", check_same_thread=False)
+db = sqlite3.connect(os.getenv("DB_PATH", "welcome_vortex.db"), check_same_thread=False)
 db.execute("CREATE TABLE IF NOT EXISTS chats (chat_id INTEGER PRIMARY KEY, data TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS users (user_id INTEGER PRIMARY KEY)")
 db.execute("CREATE TABLE IF NOT EXISTS bot_admins (user_id INTEGER PRIMARY KEY)")
@@ -1987,6 +1988,25 @@ async def set_commands(bot: Bot):
         log.warning("set_my_commands failed: %s", e)
 
 
+async def start_web_server():
+    """Render free Web Service ke liye chhota health server (PORT par)."""
+    port = int(os.getenv("PORT", "0") or 0)
+    if not port:
+        return None
+
+    async def alive(_request):
+        return web.Response(text="Bot is running")
+
+    app = web.Application()
+    app.router.add_get("/", alive)
+    app.router.add_get("/health", alive)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", port).start()
+    log.info("Health server listening on port %s", port)
+    return runner
+
+
 async def main():
     bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp  = Dispatcher()
@@ -1995,7 +2015,12 @@ async def main():
     me = await bot.get_me()
     await set_commands(bot)
     log.info("Started @%s with Auto-Restart System", me.username)
-    await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    runner = await start_web_server()
+    try:
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+    finally:
+        if runner:
+            await runner.cleanup()
 
 
 if __name__ == "__main__":
